@@ -41,7 +41,7 @@ export default function App() {
     setMatchError("");
     setCandidateSet(null);
     try {
-      const artist = (track.artistCredit || []).map((item) => item.name).join("").trim();
+      const artist = formatArtist(track.artistCredit).trim();
       const params = new URLSearchParams({
         mbid: track.id,
         title: track.title,
@@ -103,7 +103,7 @@ export default function App() {
           {!results.length && !error && <div className="empty-state"><div className="empty-icon"><Music2 size={25}/></div><span>Your next favorite track is out there.</span><small>Search above to explore the MusicBrainz catalog.</small></div>}
           <div className="track-list">
             {results.map((track) => {
-              const artist = (track.artistCredit || []).map((a) => a.name).join("") || "Unknown artist";
+              const artist = formatArtist(track.artistCredit) || "Unknown artist";
               const releaseId = track.releases?.[0]?.id;
               const artwork = releaseId ? `https://coverartarchive.org/release/${releaseId}/front-250` : "";
               return <article className="track-row" key={track.id}>
@@ -117,7 +117,7 @@ export default function App() {
           {candidateSet && <section className="candidate-panel"><div className="candidate-heading"><div><span className="eyebrow">MATCH REVIEW</span><h3>Choose the right recording</h3></div><button className="icon-button" onClick={() => setCandidateSet(null)} aria-label="Close candidates"><X size={17}/></button></div>{candidateSet.candidates.map((candidate) => <div className="candidate-row" key={candidate.videoId}><div className="candidate-info"><strong>{candidate.title}</strong><span>{candidate.channelTitle} · {Math.round(candidate.confidence * 100)}% match</span></div><button className="candidate-play" onClick={() => chooseCandidate(candidate)}>Play <Play size={13}/></button></div>)}</section>}
         </section>
 
-        {player && <section className="player-section"><div className="player-heading"><div><span className="eyebrow">NOW PLAYING · YOUTUBE</span><h2>{player.track.title}</h2><p>{(player.track.artistCredit || []).map((a) => a.name).join("")}</p></div><button className="icon-button" onClick={() => setPlayer(null)} aria-label="Close player"><X size={18}/></button></div><div className="video-frame"><iframe src={`https://www.youtube.com/embed/${encodeURIComponent(player.videoId)}?playsinline=1`} title={`YouTube player: ${player.track.title}`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/></div><div className="player-footnote">Playback is provided by YouTube. The embedded player and its controls remain visible.</div></section>}
+        {player && <section className="player-section"><div className="player-heading"><div><span className="eyebrow">NOW PLAYING · YOUTUBE</span><h2>{player.track.title}</h2><p>{formatArtist(player.track.artistCredit)}</p></div><button className="icon-button" onClick={() => setPlayer(null)} aria-label="Close player"><X size={18}/></button></div><div className="video-frame"><iframe src={`https://www.youtube.com/embed/${encodeURIComponent(player.videoId)}?playsinline=1`} title={`YouTube player: ${player.track.title}`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen/></div><div className="player-footnote">Playback is provided by YouTube. The embedded player and its controls remain visible.</div></section>}
 
         <footer><span>Built for the love of music.</span><span>METADATA BY MUSICBRAINZ <span className="dot">·</span> PLAYBACK BY YOUTUBE</span></footer>
       </section>
@@ -128,4 +128,8 @@ export default function App() {
 function formatDuration(ms) {
   const total = Math.floor(ms / 1000);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function formatArtist(credits = []) {
+  return credits.map((credit) => `${credit.name || ""}${credit.joinphrase || ""}`).join("").trim();
 }
