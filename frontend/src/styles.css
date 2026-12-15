@@ -58,3 +58,27 @@ footer{border-top:1px solid #242329;padding:20px 0 26px;display:flex;justify-con
 footer span:last-child{font:9px "DM Mono",monospace;letter-spacing:.08em;text-align:right}
 .dot{color:#c8f169}
 @media(max-width:760px){.app-shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;min-height:0;padding:16px 20px;border-right:0;border-bottom:1px solid #242329}.side-label,.nav-item,.sidebar-bottom{display:none}.main-content{padding:0 20px}.topbar{height:58px}.hero{padding:65px 0 48px}h1{font-size:clamp(43px,12vw,64px)}.hero p{font-size:13px;line-height:1.6}.search-box{height:58px;padding-left:13px;gap:9px}.search-box button{padding:0 12px}.suggestions{gap:7px}.suggestions button{font-size:10px}.results-section{padding-top:28px}.section-heading h2{font-size:21px}footer{flex-direction:column}footer span:last-child{text-align:left;line-height:1.7}}
+
+.track-art{position:relative;overflow:hidden;flex:0 0 42px}
+.track-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:8px}
+.track-art .fallback-icon{position:relative;z-index:0}
+.candidate-panel{margin-top:24px;padding:20px;border:1px solid #34333a;border-radius:13px;background:#141419}
+.candidate-heading,.player-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.candidate-heading h3{font:600 19px Manrope,sans-serif;margin:7px 0 0;letter-spacing:-.03em}
+.icon-button{width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;border:1px solid #34333a;border-radius:50%;background:transparent;color:#b6b4bd}
+.icon-button:hover{color:#c8f169;border-color:#777b5d}
+.candidate-row{display:flex;align-items:center;gap:14px;padding:13px 0;border-top:1px solid #292830}
+.candidate-info{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.candidate-info strong{font-size:12px;line-height:1.45}
+.candidate-info span{font-size:10px;color:#85838d}
+.candidate-play{display:flex;align-items:center;gap:7px;border:1px solid #4b4b40;border-radius:20px;background:#202218;color:#d7f59b;padding:8px 12px;font-size:11px}
+.player-section{padding:25px 0 34px;border-top:1px solid #242329}
+.player-heading{align-items:center}
+.player-heading h2{font:600 21px Manrope,sans-serif;letter-spacing:-.04em;margin:7px 0 3px}
+.player-heading p{margin:0;color:#92909a;font-size:12px}
+.video-frame{position:relative;width:100%;aspect-ratio:16/9;max-height:520px;background:#000;border:1px solid #34333a;border-radius:12px;overflow:hidden}
+.video-frame iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.player-footnote{font-size:10px;color:#777680;margin-top:10px}
+.spinner{width:14px;height:14px;border:2px solid #777680;border-top-color:#c8f169;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.candidate-panel{padding:15px}.candidate-info strong{font-size:11px}.player-heading h2{font-size:18px}}
