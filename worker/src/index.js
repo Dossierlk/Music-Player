@@ -1,5 +1,6 @@
 const MUSICBRAINZ_BASE = "https://musicbrainz.org/ws/2";
 const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
+let lastMusicBrainzRequestAt = 0;
 
 export default {
   async fetch(request, env, ctx) {
@@ -45,6 +46,7 @@ async function handleSearch(url, ctx) {
   mbUrl.searchParams.set("limit", "25");
 
   try {
+    await paceMusicBrainz();
     const upstream = await fetch(mbUrl, {
       headers: {
         "Accept": "application/json",
@@ -69,6 +71,7 @@ async function handleSearch(url, ctx) {
         .filter((credit) => typeof credit === "object")
         .map((credit) => ({
           name: credit.name || credit.artist?.name || "",
+          joinphrase: credit.joinphrase || "",
           artistId: credit.artist?.id || null
         })),
       releases: (recording.releases || []).slice(0, 3).map((release) => ({
@@ -195,6 +198,14 @@ function scoreCandidate(video, target) {
     officialSignal: officialChannel ? "channel" : officialTitle ? "title" : "none",
     embedUrl: `https://www.youtube.com/embed/${encodeURIComponent(videoId)}`
   };
+}
+
+async function paceMusicBrainz() {
+  // Best-effort per-isolate pacing; edge cache handles repeated searches.
+  const now = Date.now();
+  const wait = Math.max(0, 1100 - (now - lastMusicBrainzRequestAt));
+  lastMusicBrainzRequestAt = Math.max(now, lastMusicBrainzRequestAt + 1100);
+  if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
 }
 
 function normalize(value) {
