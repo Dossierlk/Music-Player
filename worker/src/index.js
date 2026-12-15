@@ -1,4 +1,5 @@
 const MUSICBRAINZ_BASE = "https://musicbrainz.org/ws/2";
+const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 
 export default {
   async fetch(request, env, ctx) {
@@ -14,6 +15,10 @@ export default {
 
     if (url.pathname === "/api/search" && request.method === "GET") {
       return handleSearch(url, ctx);
+    }
+
+    if (url.pathname === "/api/match" && request.method === "GET") {
+      return handleMatch(url, env, ctx);
     }
 
     return json({ error: "Not found" }, 404);
@@ -81,6 +86,140 @@ async function handleSearch(url, ctx) {
   } catch {
     return json({ error: "Unable to reach the music catalog. Please try again." }, 502);
   }
+}
+
+async function handleMatch(url, env, ctx) {
+  const mbid = (url.searchParams.get("mbid") || "").trim();
+  const title = (url.searchParams.get("title") || "").trim();
+  const artist = (url.searchParams.get("artist") || "").trim();
+  const duration = Number(url.searchParams.get("duration") || 0);
+
+  if (!mbid || !title || !artist) {
+    return json({ error: "Recording ID, title and artist are required." }, 400);
+  }
+  if (!env.YOUTUBE_API_KEY) {
+    return json({ error: "YouTube matching is not configured yet. Add YOUTUBE_API_KEY to the Worker secrets." }, 503);
+  }
+
+  const cacheKey = new Request(`https://music-api-cache.local/match/${encodeURIComponent(mbid)}`);
+  const cache = caches.default;
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const response = new Response(cached.body, cached);
+    response.headers.set("X-MUSIC-Cache", "HIT");
+    return response;
+  }
+
+  try {
+    const searchUrl = new URL(`${YOUTUBE_API}/search`);
+    searchUrl.search = new URLSearchParams({
+      key: env.YOUTUBE_API_KEY,
+      part: "snippet",
+      type: "video",
+      maxResults: "8",
+      q: `${artist} ${title} official audio`,
+      videoCategoryId: "10"
+    });
+
+    const searchResponse = await fetch(searchUrl);
+    if (!searchResponse.ok) {
+      return json({ error: "YouTube search could not be completed. Check the API key and quota." }, 502);
+    }
+    const searchData = await searchResponse.json();
+    const ids = (searchData.items || []).map((item) => item.id?.videoId).filter(Boolean);
+    if (!ids.length) return json({ match: null, candidates: [] });
+
+    const detailsUrl = new URL(`${YOUTUBE_API}/videos`);
+    detailsUrl.search = new URLSearchParams({
+      key: env.YOUTUBE_API_KEY,
+      part: "snippet,contentDetails",
+      id: ids.join(",")
+    });
+    const detailsResponse = await fetch(detailsUrl);
+    if (!detailsResponse.ok) {
+      return json({ error: "YouTube video details could not be loaded." }, 502);
+    }
+    const detailsData = await detailsResponse.json();
+
+    const candidates = (detailsData.items || [])
+      .map((video) => scoreCandidate(video, { title, artist, duration }))
+      .filter(Boolean)
+      .sort((a, b) => b.confidence - a.confidence)
+      .slice(0, 8);
+
+    const best = candidates[0] || null;
+    const result = {
+      match: best && best.confidence >= 0.68 ? best : null,
+      candidates,
+      needsConfirmation: Boolean(best && best.confidence >= 0.55 && best.confidence < 0.68)
+    };
+
+    const response = json(result);
+    response.headers.set("Cache-Control", "public, max-age=86400");
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+    return response;
+  } catch {
+    return json({ error: "Unable to contact YouTube right now." }, 502);
+  }
+}
+
+function scoreCandidate(video, target) {
+  const snippet = video.snippet || {};
+  const videoTitle = snippet.title || "";
+  const channelTitle = snippet.channelTitle || "";
+  const videoId = video.id;
+  if (!videoId) return null;
+
+  const lower = videoTitle.toLowerCase();
+  const rejected = /\b(cover|karaoke|tribute|reaction|remix|sped up|slowed|nightcore|live|concert|instrumental|8d audio|fan made)\b/i;
+  if (rejected.test(lower)) return null;
+
+  const videoDuration = parseIsoDuration(video.contentDetails?.duration);
+  const titleScore = similarity(videoTitle, target.title);
+  const artistScore = similarity(videoTitle + " " + channelTitle, target.artist);
+  const durationScore = target.duration > 0 && videoDuration > 0
+    ? Math.max(0, 1 - Math.abs(videoDuration - target.duration) / Math.max(target.duration, 1))
+    : 0.5;
+
+  const officialChannel = /- topic$/i.test(channelTitle) || /\bofficial\b/i.test(channelTitle);
+  const officialTitle = /\bofficial audio\b|\bofficial music video\b/i.test(videoTitle);
+  const officialBonus = officialChannel || officialTitle ? 1 : 0;
+
+  const confidence = Math.min(1, titleScore * 0.45 + artistScore * 0.30 + durationScore * 0.20 + officialBonus * 0.05);
+  return {
+    videoId,
+    title: videoTitle,
+    channelTitle,
+    durationSeconds: videoDuration,
+    confidence: Number(confidence.toFixed(3)),
+    officialSignal: officialChannel ? "channel" : officialTitle ? "title" : "none",
+    embedUrl: `https://www.youtube.com/embed/${encodeURIComponent(videoId)}`
+  };
+}
+
+function normalize(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function similarity(a, b) {
+  const left = normalize(a).split(/\s+/).filter(Boolean);
+  const right = normalize(b).split(/\s+/).filter(Boolean);
+  if (!left.length || !right.length) return 0;
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  const intersection = [...leftSet].filter((word) => rightSet.has(word)).length;
+  return intersection / new Set([...leftSet, ...rightSet]).size;
+}
+
+function parseIsoDuration(value) {
+  if (!value) return 0;
+  const match = value.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!match) return 0;
+  return Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0);
 }
 
 function corsHeaders() {
