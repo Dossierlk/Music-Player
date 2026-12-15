@@ -212,7 +212,8 @@ function similarity(a, b) {
   const leftSet = new Set(left);
   const rightSet = new Set(right);
   const intersection = [...leftSet].filter((word) => rightSet.has(word)).length;
-  return intersection / new Set([...leftSet, ...rightSet]).size;
+  // Recall-style matching tolerates extra words such as "Official Audio" in provider titles.
+  return intersection / rightSet.size;
 }
 
 function parseIsoDuration(value) {
