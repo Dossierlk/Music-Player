@@ -91,7 +91,7 @@ export default function App() {
           {(page === "Listen Now" || page === "Browse") && (
             <>
               <section className="welcome-row">
-                <div><div className="overline">MONDAY, YOUR WAY</div><h1>{page === "Browse" ? "Find your next favorite." : "Good evening."}</h1><p>A little space for the music that feels like you.</p></div>
+                <div><div className="overline">A MOMENT FOR YOU</div><h1>{page === "Browse" ? "Find your next favorite." : "Good evening."}</h1><p>A little space for the music that feels like you.</p></div>
                 <div className="welcome-orb"><span/><i/><b/></div>
               </section>
               <section className="featured-section">
