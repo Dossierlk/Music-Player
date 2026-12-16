@@ -442,6 +442,13 @@ export default function App() {
           )}
         </section>
 
+        <section className="glass metadata-strip" aria-label="Artist information">
+          <div><span>Origin</span><strong>{artist.area || artist.country || "Not listed"}</strong></div>
+          <div><span>Career started</span><strong>{artist.begin || "Not listed"}</strong></div>
+          <div><span>Artist type</span><strong>{artist.type || "Artist"}</strong></div>
+          {artist.end && <div><span>Active until</span><strong>{artist.end}</strong></div>}
+        </section>
+
         {artist.bio && (
           <section className="glass bio">
             <h2>About</h2>
@@ -494,6 +501,16 @@ export default function App() {
             </div>
           </div>
         </section>
+        {(album.genres?.length || album.release) && (
+          <section className="glass metadata-strip album-metadata" aria-label="Album information">
+            <div><span>Release date</span><strong>{album.release?.date || album.date || "Not listed"}</strong></div>
+            <div><span>Country</span><strong>{album.release?.country || "Not listed"}</strong></div>
+            <div><span>Tracks</span><strong>{album.trackCount || 0}</strong></div>
+            <div><span>Duration</span><strong>{album.totalDurationMs ? Math.floor(album.totalDurationMs / 60000) + " min" : "Not listed"}</strong></div>
+            {!!album.release?.labels?.length && <div><span>Label</span><strong>{album.release.labels.join(", ")}</strong></div>}
+            {!!album.genres?.length && <div className="metadata-genres"><span>Genres & styles</span><div className="tag-row">{album.genres.map(genre => <span className="tag" key={genre}>{genre}</span>)}</div></div>}
+          </section>
+        )}
         <section className="glass panel wide">
           {album.tracks.length
             ? <TrackList items={album.tracks} {...listProps} />
