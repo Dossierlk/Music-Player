@@ -59,6 +59,8 @@ export function normalizeRecording(recording, index = 0) {
     artist: artistNameOf(recording["artist-credit"]),
     artistId: artistIdOf(recording["artist-credit"]),
     album: release?.title || "Unknown album",
+    releaseDate: recording["first-release-date"] || release?.date || "",
+    isrc: recording.isrcs?.[0] || "",
     releaseGroupId,
     duration: formatDuration(recording.length),
     durationMs: recording.length || 0,
