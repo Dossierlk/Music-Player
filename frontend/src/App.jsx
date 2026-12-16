@@ -48,6 +48,7 @@ export default function App() {
       return;
     }
     const controller = new AbortController();
+    setCatalogTracks([]);
     const timer = setTimeout(async () => {
       setSearchLoading(true);
       setSearchError("");
