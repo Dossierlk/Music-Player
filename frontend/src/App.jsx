@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AudioLines, Search, Home, Compass, Library, Heart, Play, Pause,
   SkipBack, SkipForward, Shuffle, Repeat, Volume2, MoreHorizontal,
@@ -23,8 +23,8 @@ const mixes = [
   { title: "Deep focus", subtitle: "Stay in your own world.", color: "mix-focus", icon: "◉" }
 ];
 
-function Artwork({ color, className = "" }) {
-  return <div className={`artwork ${color} ${className}`}><span className="artwork-glow" /><span className="artwork-mark">M</span></div>;
+function Artwork({ color, image, className = "" }) {
+  return <div className={`artwork ${color || "cover-night"} ${className}`}>{image ? <img src={image} alt="" loading="lazy" onError={e => { e.currentTarget.style.display = "none"; }}/> : <><span className="artwork-glow" /><span className="artwork-mark">M</span></>}</div>;
 }
 
 export default function App() {
@@ -36,13 +36,41 @@ export default function App() {
   const [dark, setDark] = useState(false);
   const [fullPlayer, setFullPlayer] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [catalogTracks, setCatalogTracks] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
+
+  useEffect(() => {
+    if (page !== "Search" || query.trim().length < 2) {
+      setCatalogTracks([]);
+      setSearchLoading(false);
+      setSearchError("");
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSearchLoading(true);
+      setSearchError("");
+      try {
+        const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("Music catalog is temporarily unavailable.");
+        const data = await response.json();
+        setCatalogTracks(data.tracks || []);
+      } catch (error) {
+        if (error.name !== "AbortError") setSearchError(error.message || "Could not search the music catalog.");
+      } finally {
+        if (!controller.signal.aborted) setSearchLoading(false);
+      }
+    }, 550);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [page, query]);
 
   const visibleTracks = useMemo(() => {
-    const source = page === "Library" ? tracks.filter(t => favorites.includes(t.id)) : tracks;
+    const source = page === "Library" ? tracks.filter(t => favorites.includes(t.id)) : page === "Search" && query.trim().length >= 2 ? catalogTracks : tracks;
     if (!query.trim()) return source;
     const q = query.toLowerCase();
     return source.filter(t => [t.title, t.artist, t.album].join(" ").toLowerCase().includes(q));
-  }, [page, query, favorites]);
+  }, [page, query, favorites, catalogTracks]);
 
   function playTrack(track) {
     setActiveTrack(track);
@@ -116,8 +144,8 @@ export default function App() {
 
           {page === "Listen Now" && <section className="section-block recent-block"><div className="section-title-row"><div><div className="overline">BACK IN YOUR ROTATION</div><h2>Recently played</h2></div><button className="text-link" onClick={() => setPage("Library")}>View library <span>↗</span></button></div><TrackList items={tracks.slice(0, 5)} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/></section>}
 
-          {(page === "Search" || page === "Library" || page === "Browse") && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">{page === "Library" ? "SAVED FOR LATER" : page === "Browse" ? "A FEW PLACES TO START" : "THE CATALOG"}</div><h2>{page === "Library" ? "Favorite songs" : page === "Browse" ? "Explore music" : "Songs"}</h2></div><span className="subtle-count">{visibleTracks.length} SONGS</span></div>{visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">No songs found. Try another search.</div>}</section>}
-          <footer className="page-footer"><span>Made for listening.</span><span>METADATA & PLAYBACK PROVIDER COMING LATER</span></footer>
+          {(page === "Search" || page === "Library" || page === "Browse") && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">{page === "Library" ? "SAVED FOR LATER" : page === "Browse" ? "A FEW PLACES TO START" : "THE CATALOG"}</div><h2>{page === "Library" ? "Favorite songs" : page === "Browse" ? "Explore music" : "Songs"}</h2></div><span className="subtle-count">{page === "Search" && query.trim().length >= 2 ? (searchLoading ? "SEARCHING…" : `${visibleTracks.length} RESULTS`) : `${visibleTracks.length} SONGS`}</span></div>{searchLoading ? <div className="no-results">Searching the international music catalog…</div> : searchError ? <div className="no-results">{searchError}</div> : visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">No songs found. Try another search.</div>}</section>}
+          <footer className="page-footer"><span>Made for listening.</span><span>MUSICBRAINZ METADATA · YOUTUBE PLAYBACK LATER</span></footer>
         </div>
       </main>
 
@@ -129,13 +157,13 @@ export default function App() {
       </div>
 
       <div className="mini-player">
-        <button className="mini-track" onClick={() => setFullPlayer(true)}><Artwork color={activeTrack.color}/><span className="mini-meta"><strong>{activeTrack.title}</strong><small>{activeTrack.artist}</small></span></button>
+        <button className="mini-track" onClick={() => setFullPlayer(true)}><Artwork color={activeTrack.color} image={activeTrack.image}/><span className="mini-meta"><strong>{activeTrack.title}</strong><small>{activeTrack.artist}</small></span></button>
         <div className="mini-controls"><button aria-label="Previous" onClick={() => nextTrack(-1)}><SkipBack size={17} fill="currentColor"/></button><button className="mini-play" aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button><button aria-label="Next" onClick={() => nextTrack(1)}><SkipForward size={17} fill="currentColor"/></button></div>
         <div className="mini-progress"><span/><i/></div>
         <div className="mini-right"><button aria-label="Queue" onClick={() => setQueueOpen(!queueOpen)}><ListMusic size={18}/></button><button aria-label="Volume"><Volume2 size={18}/></button><button aria-label="Open player" onClick={() => setFullPlayer(true)}><ChevronDown size={18}/></button></div>
       </div>
 
-      {queueOpen && <div className="queue-popover"><div className="queue-head"><strong>Playing next</strong><button onClick={() => setQueueOpen(false)}><X size={16}/></button></div>{tracks.slice(0, 4).map(t => <button className="queue-item" key={t.id} onClick={() => {playTrack(t);setQueueOpen(false);}}><Artwork color={t.color}/><span><strong>{t.title}</strong><small>{t.artist}</small></span><Play size={14}/></button>)}</div>}
+      {queueOpen && <div className="queue-popover"><div className="queue-head"><strong>Playing next</strong><button onClick={() => setQueueOpen(false)}><X size={16}/></button></div>{tracks.slice(0, 4).map(t => <button className="queue-item" key={t.id} onClick={() => {playTrack(t);setQueueOpen(false);}}><Artwork color={t.color} image={t.image}/><span><strong>{t.title}</strong><small>{t.artist}</small></span><Play size={14}/></button>)}</div>}
 
       {fullPlayer && <div className="full-player-backdrop"><div className="full-player"><button className="close-full" onClick={() => setFullPlayer(false)}><ChevronDown size={22}/></button><div className="full-player-label">NOW PLAYING</div><Artwork color={activeTrack.color} className="full-art"/><div className="full-track-info"><div><h2>{activeTrack.title}</h2><p>{activeTrack.artist}</p></div><button onClick={() => toggleFavorite(activeTrack.id)}><Heart size={22} fill={favorites.includes(activeTrack.id) ? "currentColor" : "none"}/></button></div><div className="full-progress"><span/><div><small>1:24</small><small>{activeTrack.duration}</small></div></div><div className="full-controls"><button><Shuffle size={19}/></button><button onClick={() => nextTrack(-1)}><SkipBack size={25} fill="currentColor"/></button><button className="full-play" onClick={() => setPlaying(!playing)}>{playing ? <Pause size={25} fill="currentColor"/> : <Play size={25} fill="currentColor"/>}</button><button onClick={() => nextTrack(1)}><SkipForward size={25} fill="currentColor"/></button><button><Repeat size={19}/></button></div><div className="full-volume"><Volume2 size={17}/><div><span/></div><MoreHorizontal size={18}/></div><div className="demo-note">Preview interface · Audio provider will be connected later</div></div></div>}
     </div>
@@ -143,5 +171,5 @@ export default function App() {
 }
 
 function TrackList({ items, activeTrack, playing, favorites, onPlay, onFavorite }) {
-  return <div className="track-list">{items.map((track, index) => <div className="track-row" key={track.id}><span className="track-index">{String(index + 1).padStart(2, "0")}</span><button className="track-art-button" onClick={() => onPlay(track)}><Artwork color={track.color}/><span className="art-play"><Play size={14} fill="currentColor"/></span></button><button className="track-text" onClick={() => onPlay(track)}><strong>{track.title}</strong><small>{track.artist}</small></button><span className="track-album">{track.album}</span><button className={favorites.includes(track.id) ? "favorite-button is-favorite" : "favorite-button"} onClick={() => onFavorite(track.id)} aria-label="Toggle favorite"><Heart size={17} fill={favorites.includes(track.id) ? "currentColor" : "none"}/></button><span className="track-time"><Clock3 size={13}/>{track.duration}</span><button className="more-button" aria-label="More options"><MoreHorizontal size={18}/></button></div>)}</div>;
+  return <div className="track-list">{items.map((track, index) => <div className="track-row" key={track.id}><span className="track-index">{String(index + 1).padStart(2, "0")}</span><button className="track-art-button" onClick={() => onPlay(track)}><Artwork color={track.color} image={track.image}/><span className="art-play"><Play size={14} fill="currentColor"/></span></button><button className="track-text" onClick={() => onPlay(track)}><strong>{track.title}</strong><small>{track.artist}</small></button><span className="track-album">{track.album}</span><button className={favorites.includes(track.id) ? "favorite-button is-favorite" : "favorite-button"} onClick={() => onFavorite(track.id)} aria-label="Toggle favorite"><Heart size={17} fill={favorites.includes(track.id) ? "currentColor" : "none"}/></button><span className="track-time"><Clock3 size={13}/>{track.duration}</span><button className="more-button" aria-label="More options"><MoreHorizontal size={18}/></button></div>)}</div>;
 }
