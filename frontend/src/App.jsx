@@ -208,13 +208,13 @@ export default function App() {
       return undefined;
     }
     const controller = new AbortController();
-    setSearchLoading(true); setSearchError("");
+    setSearchLoading(true); setSearchResults([]); setSearchError("");
     const timer = setTimeout(() => {
       getJSON(`/api/search?q=${encodeURIComponent(q)}&type=${searchType}`, controller.signal)
         .then(data => setSearchResults(data.results || []))
         .catch(error => { if (error.name !== "AbortError") setSearchError("The catalog is unavailable right now. Try again in a moment."); })
         .finally(() => { if (!controller.signal.aborted) setSearchLoading(false); });
-    }, 350);
+    }, 750);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [page, query, searchType]);
 
