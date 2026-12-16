@@ -39,10 +39,18 @@ export default function App() {
   const [catalogTracks, setCatalogTracks] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
+  const [searchType, setSearchType] = useState("track");
+  const [catalogResults, setCatalogResults] = useState([]);
+  const [selectedArtist, setSelectedArtist] = useState(null);
+  const [artistDetails, setArtistDetails] = useState(null);
+  const [artistAlbums, setArtistAlbums] = useState([]);
+  const [selectedAlbum, setSelectedAlbum] = useState(null);
+  const [albumDetails, setAlbumDetails] = useState(null);
 
   useEffect(() => {
-    if (page !== "Search" || query.trim().length < 2) {
+    if (page !== "Search" || query.trim().length < 2 || selectedArtist || selectedAlbum) {
       setCatalogTracks([]);
+      setCatalogResults([]);
       setSearchLoading(false);
       setSearchError("");
       return;
@@ -53,10 +61,11 @@ export default function App() {
       setSearchLoading(true);
       setSearchError("");
       try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`, { signal: controller.signal });
+        const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}&type=${searchType}`, { signal: controller.signal });
         if (!response.ok) throw new Error("Music catalog is temporarily unavailable.");
         const data = await response.json();
-        setCatalogTracks(data.tracks || []);
+        setCatalogResults(data.results || []);
+        setCatalogTracks(data.results || []);
       } catch (error) {
         if (error.name !== "AbortError") setSearchError(error.message || "Could not search the music catalog.");
       } finally {
@@ -64,15 +73,37 @@ export default function App() {
       }
     }, 550);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [page, query]);
+  }, [page, query, searchType, selectedArtist, selectedAlbum]);
+
+
+  useEffect(() => {
+    if (!selectedArtist) return;
+    const controller = new AbortController();
+    setArtistDetails(null); setArtistAlbums([]);
+    Promise.all([
+      fetch("/api/artist?id=" + selectedArtist.id, { signal: controller.signal }).then(r => r.json()),
+      fetch("/api/artist-albums?id=" + selectedArtist.id, { signal: controller.signal }).then(r => r.json())
+    ]).then(([artist, albums]) => { setArtistDetails(artist); setArtistAlbums(albums.albums || []); }).catch(() => {});
+    return () => controller.abort();
+  }, [selectedArtist]);
+
+  useEffect(() => {
+    if (!selectedAlbum) return;
+    const controller = new AbortController();
+    setAlbumDetails(null);
+    fetch("/api/album?id=" + selectedAlbum.id, { signal: controller.signal }).then(r => r.json()).then(setAlbumDetails).catch(() => {});
+    return () => controller.abort();
+  }, [selectedAlbum]);
 
   const visibleTracks = useMemo(() => {
-    const source = page === "Library" ? tracks.filter(t => favorites.includes(t.id)) : page === "Search" && query.trim().length >= 2 ? catalogTracks : tracks;
+    const source = page === "Library" ? tracks.filter(t => favorites.includes(t.id)) : page === "Search" && searchType === "track" && query.trim().length >= 2 ? catalogTracks : tracks;
     if (!query.trim()) return source;
     const q = query.toLowerCase();
     return source.filter(t => [t.title, t.artist, t.album].join(" ").toLowerCase().includes(q));
-  }, [page, query, favorites, catalogTracks]);
+  }, [page, query, favorites, catalogTracks, searchType]);
 
+  function openArtist(artist) { setSelectedArtist(artist); setSelectedAlbum(null); setArtistDetails(null); }
+  function openAlbum(album) { setSelectedAlbum(album); setSelectedArtist(null); setAlbumDetails(null); }
   function playTrack(track) {
     setActiveTrack(track);
     setPlaying(true);
@@ -137,15 +168,19 @@ export default function App() {
           {(page === "Search" || page === "Library") && (
             <section className="page-heading">
               <div className="overline">{page === "Search" ? "FIND YOUR SOUND" : "YOUR COLLECTION"}</div>
-              <h1>{page === "Search" ? "Search." : "Your library."}</h1>
-              <p>{page === "Search" ? "Songs, artists, albums. Start anywhere." : "The music you keep close."}</p>
-              <div className="search-field"><Search size={19}/><input value={query} onChange={e => setQuery(e.target.value)} onFocus={() => setPage("Search")} placeholder="What do you want to hear?" autoFocus={page === "Search"}/>{query && <button onClick={() => setQuery("")}><X size={16}/></button>}</div>
+              <h1>{page === "Search" ? (selectedArtist ? selectedArtist.name : selectedAlbum ? selectedAlbum.title : "Search.") : "Your library."}</h1>
+              <p>{page === "Search" ? (selectedArtist ? "Artist profile and discography." : selectedAlbum ? "Album details and artwork." : "Songs, artists, albums. Start anywhere.") : "The music you keep close."}</p>
+              {!selectedArtist && !selectedAlbum && <div className="search-field"><Search size={19}/><input value={query} onChange={e => setQuery(e.target.value)} onFocus={() => setPage("Search")} placeholder="What do you want to hear?" autoFocus={page === "Search"}/>{query && <button onClick={() => setQuery("")}><X size={16}/></button>}</div>}
             </section>
           )}
 
           {page === "Listen Now" && <section className="section-block recent-block"><div className="section-title-row"><div><div className="overline">BACK IN YOUR ROTATION</div><h2>Recently played</h2></div><button className="text-link" onClick={() => setPage("Library")}>View library <span>↗</span></button></div><TrackList items={tracks.slice(0, 5)} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/></section>}
 
-          {(page === "Search" || page === "Library" || page === "Browse") && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">{page === "Library" ? "SAVED FOR LATER" : page === "Browse" ? "A FEW PLACES TO START" : "THE CATALOG"}</div><h2>{page === "Library" ? "Favorite songs" : page === "Browse" ? "Explore music" : "Songs"}</h2></div><span className="subtle-count">{page === "Search" && query.trim().length >= 2 ? (searchLoading ? "SEARCHING…" : `${visibleTracks.length} RESULTS`) : `${visibleTracks.length} SONGS`}</span></div>{searchLoading ? <div className="no-results">Searching the international music catalog…</div> : searchError ? <div className="no-results">{searchError}</div> : visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">No songs found. Try another search.</div>}</section>}
+          {page === "Search" && !selectedArtist && !selectedAlbum && <div className="catalog-tabs">{[["track","Songs"],["artist","Artists"],["album","Albums"]].map(([type,label]) => <button key={type} className={searchType === type ? "catalog-tab active" : "catalog-tab"} onClick={() => setSearchType(type)}>{label}</button>)}</div>}
+          {page === "Search" && selectedArtist && <section className="section-block profile-section"><button className="back-link" onClick={() => setSelectedArtist(null)}>← Back to search</button>{!artistDetails ? <div className="no-results">Loading artist…</div> : <><div className="artist-hero"><div className="artist-avatar">{artistDetails.name?.slice(0,1)}</div><div><div className="overline">ARTIST</div><h2>{artistDetails.name}</h2><p>{[artistDetails.type,artistDetails.country,artistDetails.begin].filter(Boolean).join(" · ")}</p>{artistDetails.disambiguation && <small>{artistDetails.disambiguation}</small>}</div></div><div className="section-title-row"><h2>Albums</h2><span className="subtle-count">{artistAlbums.length} RELEASES</span></div><div className="album-grid">{artistAlbums.map(album => <button className="catalog-card" key={album.id} onClick={() => openAlbum(album)}><Artwork color={album.color} image={album.image}/><strong>{album.title}</strong><small>{album.date || "Release date unknown"}</small></button>)}</div>{artistDetails.wikipedia && <a className="wiki-link" href={artistDetails.wikipedia} target="_blank" rel="noreferrer">Read more about this artist ↗</a>}</>}</section>}
+          {page === "Search" && selectedAlbum && <section className="section-block profile-section"><button className="back-link" onClick={() => setSelectedAlbum(null)}>← Back to search</button>{!albumDetails ? <div className="no-results">Loading album…</div> : <div className="album-detail"><Artwork color="cover-violet" image={albumDetails.image}/><div><div className="overline">ALBUM</div><h2>{albumDetails.title}</h2><p>{albumDetails.artist}</p><small>{albumDetails.date || "Release date unknown"} · {albumDetails.type}</small></div></div>}</section>}
+          {page === "Search" && !selectedArtist && !selectedAlbum && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">THE CATALOG</div><h2>{searchType === "track" ? "Songs" : searchType === "artist" ? "Artists" : "Albums"}</h2></div><span className="subtle-count">{query.trim().length >= 2 ? (searchLoading ? "SEARCHING…" : catalogResults.length + " RESULTS") : "SEARCH TO EXPLORE"}</span></div>{searchLoading ? <div className="no-results">Searching the international music catalog…</div> : searchError ? <div className="no-results">{searchError}</div> : query.trim().length < 2 ? <div className="no-results">Type at least 2 characters to search worldwide music metadata.</div> : searchType === "track" ? visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">No songs found.</div> : searchType === "artist" ? <div className="artist-grid">{catalogResults.map(artist => <button className="artist-card" key={artist.id} onClick={() => openArtist(artist)}><span className="artist-avatar">{artist.name?.slice(0,1)}</span><strong>{artist.name}</strong><small>{[artist.type,artist.country,artist.disambiguation].filter(Boolean).join(" · ") || "Artist"}</small></button>)}</div> : <div className="album-grid">{catalogResults.map(album => <button className="catalog-card" key={album.id} onClick={() => openAlbum(album)}><Artwork color="cover-night"/><strong>{album.title}</strong><small>{[album.artist,album.firstReleaseDate].filter(Boolean).join(" · ")}</small></button>)}</div>}</section>}
+          {page !== "Search" && (page === "Library" || page === "Browse") && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">{page === "Library" ? "SAVED FOR LATER" : "A FEW PLACES TO START"}</div><h2>{page === "Library" ? "Favorite songs" : "Explore music"}</h2></div><span className="subtle-count">{visibleTracks.length} SONGS</span></div>{visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} playing={playing} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">No songs found.</div>}</section>}
           <footer className="page-footer"><span>Made for listening.</span><span>MUSICBRAINZ METADATA · YOUTUBE PLAYBACK LATER</span></footer>
         </div>
       </main>
