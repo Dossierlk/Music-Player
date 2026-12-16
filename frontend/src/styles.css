@@ -586,3 +586,5 @@ img { display: block; }
   .controls { gap: 9px; }
   .tabbar { border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 14px 36px rgba(0,0,0,.32); }
 }
+
+@media (max-width: 1200px) { .sidebar { display: none; } .main { margin-left: 0; } .toolbar { margin-left: 14px; } }
