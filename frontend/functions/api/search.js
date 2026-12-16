@@ -15,6 +15,7 @@ export async function onRequestGet({ request }) {
   endpoint.searchParams.set("query", query);
   endpoint.searchParams.set("fmt", "json");
   endpoint.searchParams.set("limit", "20");
+  if (type === "album") endpoint.searchParams.set("inc", "releases");
   try {
     const upstream = await fetch(endpoint.toString(), { headers, cf: { cacheTtl: 3600, cacheEverything: true } });
     if (!upstream.ok) return json({ error: "Music catalog request failed." }, 502);
@@ -24,7 +25,8 @@ export async function onRequestGet({ request }) {
     })) });
     if (type === "album") return json({ results: (payload["release-groups"] || []).map(a => ({
       id: a.id, title: a.title, artist: artistName(a["artist-credit"]),
-      firstReleaseDate: a["first-release-date"] || "", primaryType: a["primary-type"] || ""
+      firstReleaseDate: a["first-release-date"] || "", primaryType: a["primary-type"] || "",
+      image: a.releases?.[0]?.id ? "https://coverartarchive.org/release/" + a.releases[0].id + "/front-250" : null
     })) });
     return json({ results: (payload.recordings || []).map((recording, index) => {
       const release = recording.releases?.[0];
