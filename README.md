@@ -1,91 +1,56 @@
-# MUSIC
+# Muse — Music Player
 
-A music discovery and playback web app with a clean, premium interface.
+A clean, iOS-inspired music player interface. The current phase focuses on the frontend experience; streaming and catalog providers will be connected later.
 
 ## Stack
 
-- Frontend: React + Vite
-- Metadata: MusicBrainz
-- Artwork: Cover Art Archive
-- Playback discovery: YouTube Data API
-- Playback surface: visible YouTube IFrame Player
-- API: Cloudflare Workers
-- Database schema: Cloudflare D1 (optional binding for the next persistence step)
+- Frontend: React 18 + Vite
+- Icons: lucide-react
+- Styling: custom responsive CSS
+- Planned hosting: Cloudflare Pages
+- Planned API: Cloudflare Workers
 
-## Current MVP features
+## Current UI preview
 
-- Search MusicBrainz recordings by title, artist, or free-text query.
-- Show recording title, credited artist, duration, and available release artwork.
-- Search YouTube for candidate sources and compare title, artist, duration, and official-channel/title signals.
-- Exclude common alternate versions such as covers, karaoke, remixes, live performances, and sped-up/slowed edits.
-- Only automatically accept a high-confidence candidate. Lower-confidence candidates require the user to review and select one.
-- Play through the official, visible YouTube embedded player.
+- Listen Now home screen with a featured listening mix
+- Browse, Search, and Library navigation
+- Demo track list and album-art placeholders
+- Favorite toggles
+- Mini player and expanded now-playing screen
+- Queue preview
+- Light and dark appearance
+- Responsive desktop and mobile navigation
 
-Matching is heuristic, not proof of rights or authenticity. A “Topic” channel or “Official” title is only a signal. The user should review uncertain matches.
+The current player controls are interface demonstrations only. They do not stream audio yet.
 
 ## Local development
 
-Requirements: Node.js 20 or newer and npm.
-
-Terminal 1:
-
-```bash
-cd worker
-npm install
-cp .dev.vars.example .dev.vars
-# Add your YouTube Data API key to .dev.vars
-npm run dev
-```
-
-Terminal 2:
+Requirements: Node.js 20+ and npm.
 
 ```bash
 cd frontend
 npm install
-cp .env.example .env
 npm run dev
 ```
 
-Open the Vite URL shown in the terminal (normally http://localhost:5173).
+Open the local Vite URL shown in the terminal.
 
-The frontend Vite dev server proxies `/api` to the local Worker at `http://127.0.0.1:8787`.
+## Cloudflare Pages
 
-## YouTube API configuration
+When ready to deploy:
 
-Create a YouTube Data API v3 key in Google Cloud Console and enable the YouTube Data API v3 for the project. Restrict the key to the YouTube Data API where possible.
+- Connect this GitHub repository to Cloudflare Pages.
+- Root directory: `frontend`
+- Build command: `npm run build`
+- Build output directory: `dist`
+- No API environment variable is required for the UI-only preview.
 
-For local development, put the key in `worker/.dev.vars`:
+The planned public domain is `music.sasmithamedhan.com`; attach it after the Pages project is created.
 
-```text
-YOUTUBE_API_KEY=your_key_here
-```
+## Future provider integration
 
-For the deployed Worker, set it as a secret:
+The frontend will later connect to our own provider/API layer. Keep catalog lookup, source matching, and playback services separate from the UI so the design can evolve without depending on a specific provider.
 
-```bash
-cd worker
-npx wrangler secret put YOUTUBE_API_KEY
-```
+## Status
 
-Do not put API keys in frontend code or commit them to GitHub.
-
-## Cloudflare deployment outline
-
-1. Deploy the Worker from the `worker` directory with `npx wrangler deploy`.
-2. Set `YOUTUBE_API_KEY` with `npx wrangler secret put YOUTUBE_API_KEY`.
-3. Create a Cloudflare Pages project connected to this GitHub repository.
-4. Set the Pages root directory to `frontend`, build command to `npm run build`, and output directory to `dist`.
-5. Add the Pages environment variable `VITE_API_BASE_URL` with the deployed Worker URL, then redeploy the Pages site.
-6. Attach `music.sasmithamedhan.com` to the Pages project when ready.
-
-## Playback and rights
-
-MUSIC does not host, extract, proxy, or re-stream third-party audio. Playback is provided through the official, visible YouTube embedded player. Preserve YouTube branding and required player behavior. Mobile background playback is not guaranteed.
-
-## Database
-
-The initial D1 schema is in `database/schema.sql`. The current MVP uses Cloudflare's Cache API for short-lived edge caching of searches and match results. Persistent D1 source caching and user libraries are future steps.
-
-## Project status
-
-MVP implementation is in progress. Local and production testing is still required before public launch.
+UI preview implementation is committed. Run a local production build and visual test before the first Cloudflare Pages deployment.
