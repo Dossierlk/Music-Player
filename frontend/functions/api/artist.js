@@ -1,23 +1,42 @@
-const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=0, s-maxage=3600" } });
-const headers = { accept: "application/json", "user-agent": "MuseMusicPlayer/1.0 (https://muse-music-player.pages.dev)" };
+import { musicBrainz, json, isUuid, USER_AGENT, CACHE_LONG } from "../_shared/music.js";
+
+// Artist profile: MusicBrainz metadata plus the English Wikipedia summary (bio and photo).
 export async function onRequestGet({ request }) {
   const id = new URL(request.url).searchParams.get("id");
-  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "A valid artist ID is required." }, 400);
+  if (!isUuid(id)) return json({ error: "A valid artist ID is required." }, 400);
+
   try {
-    const endpoint = new URL(`https://musicbrainz.org/ws/2/artist/${id}`);
-    endpoint.searchParams.set("fmt", "json"); endpoint.searchParams.set("inc", "url-rels");
-    const response = await fetch(endpoint, { headers, cf: { cacheTtl: 86400, cacheEverything: true } });
-    if (!response.ok) return json({ error: "Artist details unavailable." }, 502);
-    const a = await response.json();
-    const wiki = (a.relations || []).find(r => r.type === "wikipedia");
-    let image = null;
-    if (wiki?.url?.resource) {
-      try {
-        const title = decodeURIComponent(wiki.url.resource.split("/").pop());
-        const summary = await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(title), { headers: { accept: "application/json" }, cf: { cacheTtl: 86400, cacheEverything: true } });
-        if (summary.ok) image = (await summary.json()).thumbnail?.source || null;
-      } catch {}
+    const artist = await musicBrainz(`/artist/${id}`, { inc: "url-rels+tags" });
+    const wikiUrl = (artist.relations || []).find(r => r.type === "wikipedia")?.url?.resource || "";
+    const title = wikiUrl.includes("/wiki/") ? decodeURIComponent(wikiUrl.split("/wiki/")[1]) : "";
+
+    let bio = "", image = null, wikipedia = wikiUrl || null;
+    if (title) {
+      const summary = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`, {
+        headers: { accept: "application/json", "user-agent": USER_AGENT },
+        cf: { cacheTtl: 86400, cacheEverything: true }
+      });
+      if (summary.ok) {
+        const page = await summary.json();
+        bio = page.extract || "";
+        image = page.originalimage?.source || page.thumbnail?.source || null;
+        wikipedia = page.content_urls?.desktop?.page || wikiUrl;
+      }
     }
-    return json({ id: a.id, name: a.name, disambiguation: a.disambiguation || "", country: a.country || "", type: a.type || "", begin: a["life-span"]?.begin || "", wikipedia: wiki?.url?.resource || null, image });
-  } catch { return json({ error: "Unable to load artist details." }, 502); }
+
+    return json({
+      id: artist.id,
+      name: artist.name,
+      type: artist.type || "",
+      country: artist.country || "",
+      begin: artist["life-span"]?.begin || "",
+      disambiguation: artist.disambiguation || "",
+      tags: (artist.tags || []).slice(0, 8).map(t => t.name),
+      bio,
+      image,
+      wikipedia
+    }, 200, CACHE_LONG);
+  } catch {
+    return json({ error: "Artist details are unavailable right now." }, 502);
+  }
 }

@@ -2,18 +2,29 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AudioLines, Search, Home, Compass, Library, Heart, Play, Pause,
   SkipBack, SkipForward, Shuffle, Repeat, Volume2, MoreHorizontal,
-  ChevronDown, ListMusic, Sun, Moon, X, Clock3
+  ChevronDown, ChevronLeft, ListMusic, Sun, Moon, X, Clock3
 } from "lucide-react";
 
-// Starting catalog: live metadata + cover art from /api/search (MusicBrainz).
-const SEED_QUERIES = ["Blinding Lights", "Nights", "Bohemian Rhapsody", "Hotel California", "Get Lucky", "Redbone", "Midnight City", "Lose Yourself"];
 const FALLBACK_RGB = [141, 121, 221];
+const DISCOGRAPHY_ORDER = ["Albums", "EPs", "Singles", "Compilations", "Live", "Other"];
 
-function lighten([r, g, b], t) {
-  return [r + (255 - r) * t, g + (255 - g) * t, b + (255 - b) * t].map(Math.round);
+// Small client-side memo so going back and forth between pages never refetches.
+const memo = new Map();
+async function getJSON(url, signal) {
+  if (memo.has(url)) return memo.get(url);
+  const response = await fetch(url, { signal });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  memo.set(url, data);
+  return data;
 }
 
-// Samples the cover on a tiny canvas and returns the average of its colourful pixels.
+function lighten([r, g, b], amount) {
+  return [r + (255 - r) * amount, g + (255 - g) * amount, b + (255 - b) * amount].map(Math.round);
+}
+
+// Averages the colourful pixels of a cover (tiny canvas sample). Returns null if the image
+// can't be read (for example when the host blocks cross-origin pixels), so the default is kept.
 function sampleCover(src) {
   return new Promise(resolve => {
     const img = new Image();
@@ -35,7 +46,7 @@ function sampleCover(src) {
         }
         resolve(n ? [r / n, g / n, b / n].map(Math.round) : null);
       } catch {
-        resolve(null); // canvas tainted or blocked: keep the default accent
+        resolve(null);
       }
     };
     img.onerror = () => resolve(null);
@@ -43,145 +54,203 @@ function sampleCover(src) {
   });
 }
 
-// Returns CSS variables that retint the whole app to the current cover colour.
+// CSS variables that retint the whole app to the current cover colour.
 function useCoverTheme(image) {
   const [rgb, setRgb] = useState(null);
   useEffect(() => {
     let active = true;
-    setRgb(null);
-    if (image) sampleCover(image).then(color => { if (active) setRgb(color); });
+    if (!image) { setRgb(null); return undefined; }
+    sampleCover(image).then(color => { if (active) setRgb(color); });
     return () => { active = false; };
   }, [image]);
   const base = rgb || FALLBACK_RGB;
   return {
-    "--accent": `rgb(${lighten(base, 0.35).join(",")})`,
-    "--accent-soft": `rgba(${base.join(",")},.18)`,
-    "--glow": `rgba(${base.join(",")},.5)`
+    "--accent": `rgb(${lighten(base, 0.3).join(",")})`,
+    "--accent-soft": `rgba(${base.join(",")},.2)`,
+    "--glow": `rgba(${base.join(",")},.55)`,
+    "--glow-deep": `rgba(${base.join(",")},.22)`
   };
 }
 
-function Artwork({ color, image, className = "" }) {
+function groupReleases(list) {
+  const groups = Object.fromEntries(DISCOGRAPHY_ORDER.map(name => [name, []]));
+  for (const release of list) {
+    const secondary = release.secondaryTypes || [];
+    if (secondary.includes("Compilation")) groups.Compilations.push(release);
+    else if (secondary.includes("Live")) groups.Live.push(release);
+    else if (release.primaryType === "Album") groups.Albums.push(release);
+    else if (release.primaryType === "EP") groups.EPs.push(release);
+    else if (release.primaryType === "Single") groups.Singles.push(release);
+    else groups.Other.push(release);
+  }
+  return groups;
+}
+
+function initials(name = "") {
+  return name.split(" ").filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "♪";
+}
+
+function Artwork({ color, image, className = "", label }) {
+  const [failedUrl, setFailedUrl] = useState(null);
+  const showImage = image && image !== failedUrl;
   return (
     <div className={`artwork ${color || "cover-night"} ${className}`}>
-      {image
-        ? <img src={image} alt="" loading="lazy" onError={e => { e.currentTarget.style.display = "none"; }}/>
-        : <><span className="artwork-glow" /><span className="artwork-mark">M</span></>}
+      {showImage
+        ? <img src={image} alt="" loading="lazy" decoding="async" onError={() => setFailedUrl(image)} />
+        : <><span className="artwork-glow" /><span className="artwork-mark">{label || "♪"}</span></>}
     </div>
+  );
+}
+
+function Skeleton({ rows = 6 }) {
+  return <div className="skeleton-list">{Array.from({ length: rows }).map((_, i) => <div className="skeleton-row" key={i} />)}</div>;
+}
+
+function TrackList({ items, activeTrack, favorites, onPlay, onFavorite, onArtist, onAlbum }) {
+  return (
+    <div className="track-list glass">
+      {items.map((track, index) => {
+        const liked = !!favorites[track.id];
+        const isActive = activeTrack?.id === track.id;
+        return (
+          <div className={isActive ? "track-row is-active" : "track-row"} key={track.id}>
+            <span className="track-index">{isActive ? <Volume2 size={13} /> : String(index + 1).padStart(2, "0")}</span>
+            <button className="track-art-button" onClick={() => onPlay(track, items)} aria-label={`Play ${track.title}`}>
+              <Artwork color={track.color} image={track.image} />
+              <span className="art-play"><Play size={14} fill="currentColor" /></span>
+            </button>
+            <div className="track-text">
+              <button className="track-title" onClick={() => onPlay(track, items)}>{track.title}</button>
+              <button className="link small" disabled={!track.artistId} onClick={() => onArtist(track)}>{track.artist}</button>
+            </div>
+            <button className="track-album link" disabled={!track.releaseGroupId} onClick={() => onAlbum(track)}>{track.album}</button>
+            <button className={liked ? "icon-btn is-fav" : "icon-btn"} onClick={() => onFavorite(track)} aria-label="Toggle favorite">
+              <Heart size={16} fill={liked ? "currentColor" : "none"} />
+            </button>
+            <span className="track-time"><Clock3 size={12} />{track.duration}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TrackCard({ track, onPlay }) {
+  return (
+    <button className="card track-card" onClick={() => onPlay(track)}>
+      <div className="track-card-art"><Artwork color={track.color} image={track.image} /><span className="art-play round"><Play size={18} fill="currentColor" /></span></div>
+      <strong>{track.title}</strong>
+      <small>{track.artist}</small>
+    </button>
   );
 }
 
 export default function App() {
   const [page, setPage] = useState("Listen Now");
+  const [detail, setDetail] = useState(null); // { type: "artist" | "album", id, name?, title? }
+  const [detailData, setDetailData] = useState(null);
+  const [detailError, setDetailError] = useState("");
+  const [discTab, setDiscTab] = useState("Albums");
   const [query, setQuery] = useState("");
-  const [dark, setDark] = useState(true);
+  const [searchType, setSearchType] = useState("track");
+  const [searchResults, setSearchResults] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [homeTracks, setHomeTracks] = useState([]);
   const [homeLoading, setHomeLoading] = useState(true);
   const [activeTrack, setActiveTrack] = useState(null);
+  const [queueList, setQueueList] = useState([]);
   const [playing, setPlaying] = useState(false);
   const [favorites, setFavorites] = useState({}); // id -> track
+  const [dark, setDark] = useState(true);
   const [fullPlayer, setFullPlayer] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
-  const [catalogTracks, setCatalogTracks] = useState([]);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchError, setSearchError] = useState("");
-  const [searchType, setSearchType] = useState("track");
-  const [catalogResults, setCatalogResults] = useState([]);
-  const [selectedArtist, setSelectedArtist] = useState(null);
-  const [artistDetails, setArtistDetails] = useState(null);
-  const [artistAlbums, setArtistAlbums] = useState([]);
-  const [selectedAlbum, setSelectedAlbum] = useState(null);
-  const [albumDetails, setAlbumDetails] = useState(null);
 
-  const themeVars = useCoverTheme(activeTrack?.image || homeTracks[0]?.image || null);
+  const detailImage = detailData?.artist?.image || detailData?.album?.image || null;
+  const themeImage = activeTrack?.image || detailImage || homeTracks[0]?.image || null;
+  const themeVars = useCoverTheme(themeImage);
 
-  // Load the starting catalog one seed at a time so the UI fills in as results arrive.
+  // Starting catalog: one cached request to /api/home.
   useEffect(() => {
     const controller = new AbortController();
-    (async () => {
-      const found = [];
-      for (const seed of SEED_QUERIES) {
-        try {
-          const res = await fetch(`/api/search?q=${encodeURIComponent(seed)}&type=track`, { signal: controller.signal });
-          const data = await res.json();
-          const pick = (data.results || []).find(t => t.image) || (data.results || [])[0];
-          if (pick) { found.push(pick); setHomeTracks([...found]); }
-        } catch {
-          if (controller.signal.aborted) return;
-        }
-      }
-      if (!controller.signal.aborted) setHomeLoading(false);
-    })();
+    getJSON("/api/home", controller.signal)
+      .then(data => setHomeTracks(data.results || []))
+      .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setHomeLoading(false); });
     return () => controller.abort();
   }, []);
 
+  // Debounced search.
   useEffect(() => {
-    if (page !== "Search" || query.trim().length < 2 || selectedArtist || selectedAlbum) {
-      setCatalogTracks([]);
-      setCatalogResults([]);
-      setSearchLoading(false);
-      setSearchError("");
-      return;
+    const q = query.trim();
+    if (page !== "Search" || q.length < 2) {
+      setSearchResults([]); setSearchLoading(false); setSearchError("");
+      return undefined;
     }
     const controller = new AbortController();
-    setCatalogTracks([]);
-    const timer = setTimeout(async () => {
-      setSearchLoading(true);
-      setSearchError("");
-      try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}&type=${searchType}`, { signal: controller.signal });
-        if (!response.ok) throw new Error("Music catalog is temporarily unavailable.");
-        const data = await response.json();
-        setCatalogResults(data.results || []);
-        setCatalogTracks(data.results || []);
-      } catch (error) {
-        if (error.name !== "AbortError") setSearchError(error.message || "Could not search the music catalog.");
-      } finally {
-        if (!controller.signal.aborted) setSearchLoading(false);
-      }
-    }, 550);
+    setSearchLoading(true); setSearchError("");
+    const timer = setTimeout(() => {
+      getJSON(`/api/search?q=${encodeURIComponent(q)}&type=${searchType}`, controller.signal)
+        .then(data => setSearchResults(data.results || []))
+        .catch(error => { if (error.name !== "AbortError") setSearchError("The catalog is unavailable right now. Try again in a moment."); })
+        .finally(() => { if (!controller.signal.aborted) setSearchLoading(false); });
+    }, 350);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [page, query, searchType, selectedArtist, selectedAlbum]);
+  }, [page, query, searchType]);
 
+  // Artist or album page data.
   useEffect(() => {
-    if (!selectedArtist) return;
+    if (!detail) { setDetailData(null); setDetailError(""); return undefined; }
     const controller = new AbortController();
-    setArtistDetails(null); setArtistAlbums([]);
-    Promise.all([
-      fetch("/api/artist?id=" + selectedArtist.id, { signal: controller.signal }).then(r => r.json()),
-      fetch("/api/artist-albums?id=" + selectedArtist.id, { signal: controller.signal }).then(r => r.json())
-    ]).then(([artist, albums]) => { setArtistDetails(artist); setArtistAlbums(albums.albums || []); }).catch(() => {});
+    setDetailData(null); setDetailError(""); setDiscTab("Albums");
+    const load = detail.type === "artist"
+      ? Promise.all([
+          getJSON(`/api/artist?id=${detail.id}`, controller.signal),
+          getJSON(`/api/artist-albums?id=${detail.id}`, controller.signal)
+        ]).then(([artist, albums]) => ({ artist, albums: albums.albums || [] }))
+      : getJSON(`/api/album?id=${detail.id}`, controller.signal).then(album => ({ album }));
+    load
+      .then(setDetailData)
+      .catch(error => { if (error.name !== "AbortError") setDetailError("This page couldn't load. Please try again."); });
     return () => controller.abort();
-  }, [selectedArtist]);
+  }, [detail]);
 
-  useEffect(() => {
-    if (!selectedAlbum) return;
-    const controller = new AbortController();
-    setAlbumDetails(null);
-    fetch("/api/album?id=" + selectedAlbum.id, { signal: controller.signal }).then(r => r.json()).then(setAlbumDetails).catch(() => {});
-    return () => controller.abort();
-  }, [selectedAlbum]);
+  const groups = useMemo(() => groupReleases(detailData?.albums || []), [detailData]);
+  const discTabs = DISCOGRAPHY_ORDER.filter(name => groups[name]?.length);
+  const currentTab = discTabs.includes(discTab) ? discTab : discTabs[0];
 
-  const visibleTracks = useMemo(() => {
-    const source = page === "Library" ? Object.values(favorites)
-      : page === "Search" && searchType === "track" && query.trim().length >= 2 ? catalogTracks
-      : homeTracks;
-    if (!query.trim()) return source;
-    const q = query.toLowerCase();
-    return source.filter(t => [t.title, t.artist, t.album].join(" ").toLowerCase().includes(q));
-  }, [page, query, favorites, catalogTracks, searchType, homeTracks]);
+  const libraryTracks = Object.values(favorites);
+  const isSearching = page === "Search" && query.trim().length >= 2;
 
-  function openArtist(artist) { setSelectedArtist(artist); setSelectedAlbum(null); setArtistDetails(null); }
-  function openAlbum(album) { setSelectedAlbum(album); setSelectedArtist(null); setAlbumDetails(null); }
+  function go(nextPage) {
+    setPage(nextPage);
+    setDetail(null);
+    window.scrollTo({ top: 0 });
+  }
+  function openArtist(artist) {
+    if (!artist?.id) return;
+    setDetail({ type: "artist", id: artist.id, name: artist.name });
+    setFullPlayer(false);
+    window.scrollTo({ top: 0 });
+  }
+  function openAlbum(album) {
+    if (!album?.id) return;
+    setDetail({ type: "album", id: album.id, title: album.title });
+    setFullPlayer(false);
+    window.scrollTo({ top: 0 });
+  }
 
-  // Audio is not connected yet: selecting a track only updates the player UI.
-  function playTrack(track) {
+  // Audio provider not connected yet: selecting a song updates the player and the colour theme.
+  function playTrack(track, list = homeTracks) {
     setActiveTrack(track);
+    setQueueList(list);
     setPlaying(true);
   }
-  function nextTrack(direction = 1) {
-    if (!homeTracks.length) return;
-    const index = Math.max(0, homeTracks.findIndex(t => t.id === activeTrack?.id));
-    playTrack(homeTracks[(index + direction + homeTracks.length) % homeTracks.length]);
+  function stepTrack(direction) {
+    const list = queueList.length ? queueList : homeTracks;
+    if (!list.length) return;
+    const index = Math.max(0, list.findIndex(t => t.id === activeTrack?.id));
+    playTrack(list[(index + direction + list.length) % list.length], list);
   }
   function toggleFavorite(track) {
     setFavorites(current => {
@@ -191,135 +260,364 @@ export default function App() {
       return next;
     });
   }
+  const trackArtist = track => openArtist({ id: track.artistId, name: track.artist });
+  const trackAlbum = track => openAlbum({ id: track.releaseGroupId, title: track.album });
 
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const heroTrack = homeTracks[0];
-  const mixes = homeTracks.slice(0, 4);
-  const recent = homeTracks.slice(0, 5);
-  const isFav = track => !!favorites[track?.id];
+
+  const renderHome = () => (
+    <>
+      <section className="page-head">
+        <span className="kicker">A MOMENT FOR YOU</span>
+        <h1>{greeting}.</h1>
+      </section>
+
+      {heroTrack && (
+        <section className="hero glass">
+          <div className="hero-bg"><Artwork color={heroTrack.color} image={heroTrack.image} /></div>
+          <div className="hero-body">
+            <div className="hero-cover"><Artwork color={heroTrack.color} image={heroTrack.image} /></div>
+            <div className="hero-copy">
+              <span className="kicker">START HERE</span>
+              <h2>{heroTrack.title}</h2>
+              <p><button className="link" onClick={() => trackArtist(heroTrack)} disabled={!heroTrack.artistId}>{heroTrack.artist}</button> · {heroTrack.album}</p>
+              <div className="hero-actions">
+                <button className="btn-primary" onClick={() => playTrack(heroTrack, homeTracks)}><Play size={15} fill="currentColor" /> Play</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className="section">
+        <div className="section-head"><div><span className="kicker">PICKED FOR YOU</span><h2>Made for you</h2></div></div>
+        {homeLoading && !homeTracks.length ? <div className="card-grid">{[0,1,2,3].map(i => <div className="card skeleton-card" key={i} />)}</div>
+          : <div className="card-grid">{homeTracks.slice(0, 4).map(t => <TrackCard key={t.id} track={t} onPlay={t => playTrack(t, homeTracks)} />)}</div>}
+      </section>
+
+      <section className="section">
+        <div className="section-head"><div><span className="kicker">CURATED STARTING POINTS</span><h2>Start listening</h2></div></div>
+        {homeLoading && !homeTracks.length ? <Skeleton /> : homeTracks.length
+          ? <TrackList items={homeTracks} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite} onArtist={trackArtist} onAlbum={trackAlbum} />
+          : <div className="empty">The catalog is unavailable right now.</div>}
+      </section>
+    </>
+  );
+
+  const renderBrowse = () => (
+    <>
+      <section className="page-head">
+        <span className="kicker">EXPLORE</span>
+        <h1>Find your next favorite.</h1>
+        <p>Pick a song to start, or search for any artist or album.</p>
+      </section>
+      <section className="section">
+        {homeLoading && !homeTracks.length ? <div className="card-grid">{[0,1,2,3,4,5].map(i => <div className="card skeleton-card" key={i} />)}</div>
+          : <div className="card-grid">{homeTracks.map(t => <TrackCard key={t.id} track={t} onPlay={t => playTrack(t, homeTracks)} />)}</div>}
+      </section>
+    </>
+  );
+
+  const renderSearch = () => (
+    <>
+      <section className="page-head">
+        <span className="kicker">FIND YOUR SOUND</span>
+        <h1>Search</h1>
+        <label className="search-field glass">
+          <Search size={18} />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Songs, artists, albums" autoFocus />
+          {query && <button className="icon-btn" onClick={() => setQuery("")} aria-label="Clear search"><X size={15} /></button>}
+        </label>
+        <div className="chip-tabs">
+          {[["track", "Songs"], ["artist", "Artists"], ["album", "Albums"]].map(([type, label]) => (
+            <button key={type} className={searchType === type ? "chip is-active" : "chip"} onClick={() => setSearchType(type)}>{label}</button>
+          ))}
+        </div>
+      </section>
+
+      {query.trim().length < 2 ? <div className="empty">Type at least two characters to search worldwide music metadata.</div>
+        : searchLoading ? <Skeleton />
+        : searchError ? <div className="empty">{searchError}</div>
+        : !searchResults.length ? <div className="empty">No results for “{query.trim()}”.</div>
+        : searchType === "track" ? <TrackList items={searchResults} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite} onArtist={trackArtist} onAlbum={trackAlbum} />
+        : searchType === "artist" ? (
+          <div className="card-grid">
+            {searchResults.map(artist => (
+              <button className="card artist-card" key={artist.id} onClick={() => openArtist(artist)}>
+                <span className="avatar">{initials(artist.name)}</span>
+                <strong>{artist.name}</strong>
+                <small>{[artist.type, artist.country, artist.disambiguation].filter(Boolean).join(" · ") || "Artist"}</small>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="card-grid">
+            {searchResults.map(album => (
+              <button className="card release-card" key={album.id} onClick={() => openAlbum(album)}>
+                <Artwork color="cover-night" image={album.image} />
+                <strong>{album.title}</strong>
+                <small>{[album.artist, album.firstReleaseDate].filter(Boolean).join(" · ")}</small>
+              </button>
+            ))}
+          </div>
+        )}
+    </>
+  );
+
+  const renderLibrary = () => (
+    <>
+      <section className="page-head">
+        <span className="kicker">YOUR COLLECTION</span>
+        <h1>Library</h1>
+        <p>{libraryTracks.length ? `${libraryTracks.length} saved songs` : "Songs you favorite show up here."}</p>
+      </section>
+      {libraryTracks.length
+        ? <TrackList items={libraryTracks} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite} onArtist={trackArtist} onAlbum={trackAlbum} />
+        : <div className="empty">Tap the heart on any song to save it.</div>}
+    </>
+  );
+
+  const renderArtist = () => {
+    if (detailError) return <div className="empty">{detailError}</div>;
+    const artist = detailData?.artist;
+    if (!artist) return <ArtistSkeleton />;
+    return (
+      <>
+        <section className="hero glass hero-detail">
+          <div className="hero-bg">{artist.image && <img src={artist.image} alt="" />}</div>
+          <div className="hero-body">
+            <div className="hero-avatar">{artist.image ? <img src={artist.image} alt="" /> : <span>{initials(artist.name)}</span>}</div>
+            <div className="hero-copy">
+              <span className="kicker">ARTIST</span>
+              <h1>{artist.name}</h1>
+              <p className="meta">{[artist.type, artist.country, artist.begin && `since ${artist.begin.slice(0, 4)}`].filter(Boolean).join(" · ")}</p>
+              {artist.disambiguation && <p className="meta dim">{artist.disambiguation}</p>}
+              {!!artist.tags?.length && <div className="chips">{artist.tags.map(tag => <span className="chip" key={tag}>{tag}</span>)}</div>}
+            </div>
+          </div>
+        </section>
+
+        {artist.bio && (
+          <section className="glass bio">
+            <p>{artist.bio}</p>
+            {artist.wikipedia && <a href={artist.wikipedia} target="_blank" rel="noreferrer">Read more on Wikipedia ↗</a>}
+          </section>
+        )}
+
+        <section className="section">
+          <div className="section-head">
+            <div><span className="kicker">DISCOGRAPHY</span><h2>Releases</h2></div>
+            <span className="count">{detailData.albums.length} total</span>
+          </div>
+          {discTabs.length ? (
+            <>
+              <div className="chip-tabs">
+                {discTabs.map(name => (
+                  <button key={name} className={currentTab === name ? "chip is-active" : "chip"} onClick={() => setDiscTab(name)}>
+                    {name} <span className="chip-count">{groups[name].length}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="card-grid">
+                {groups[currentTab].map(release => (
+                  <button className="card release-card" key={release.id} onClick={() => openAlbum(release)}>
+                    <Artwork color="cover-night" image={release.image} />
+                    <strong>{release.title}</strong>
+                    <small>{release.firstReleaseDate || "Unknown date"}</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : <div className="empty">No releases listed for this artist yet.</div>}
+        </section>
+      </>
+    );
+  };
+
+  const renderAlbum = () => {
+    if (detailError) return <div className="empty">{detailError}</div>;
+    const album = detailData?.album;
+    if (!album) return <ArtistSkeleton />;
+    return (
+      <>
+        <section className="hero glass hero-detail">
+          <div className="hero-bg">{album.image && <img src={album.image} alt="" />}</div>
+          <div className="hero-body">
+            <div className="hero-cover large"><Artwork color="cover-violet" image={album.image} /></div>
+            <div className="hero-copy">
+              <span className="kicker">{(album.type || "Album").toUpperCase()}</span>
+              <h1>{album.title}</h1>
+              <p className="meta">
+                <button className="link" disabled={!album.artistId} onClick={() => openArtist({ id: album.artistId, name: album.artist })}>{album.artist}</button>
+                {" · "}{album.date || "Unknown date"}{album.tracks.length ? ` · ${album.tracks.length} songs` : ""}
+              </p>
+              <div className="hero-actions">
+                <button className="btn-primary" disabled={!album.tracks.length} onClick={() => playTrack(album.tracks[0], album.tracks)}><Play size={15} fill="currentColor" /> Play</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section className="section">
+          <div className="section-head"><div><span className="kicker">TRACKLIST</span><h2>Songs</h2></div></div>
+          {album.tracks.length
+            ? <TrackList items={album.tracks} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite} onArtist={trackArtist} onAlbum={trackAlbum} />
+            : <div className="empty">Track listing isn't available for this release yet.</div>}
+        </section>
+      </>
+    );
+  };
+
+  let body;
+  if (detail?.type === "artist") body = renderArtist();
+  else if (detail?.type === "album") body = renderAlbum();
+  else if (page === "Browse") body = renderBrowse();
+  else if (page === "Search") body = renderSearch();
+  else if (page === "Library") body = renderLibrary();
+  else body = renderHome();
+
+  const navButton = (name, label, Icon) => (
+    <button className={!detail && page === name ? "nav-link selected" : "nav-link"} onClick={() => go(name)}>
+      <Icon size={18} /> {label}
+    </button>
+  );
 
   return (
-    <div className={`music-app ${dark ? "theme-dark" : "theme-light"}`} style={themeVars}>
-      <aside className="sidebar">
-        <button className="brand" onClick={() => { setPage("Listen Now"); setQuery(""); }}><span className="brand-symbol"><AudioLines size={20}/></span><span>muse<span className="brand-period">.</span></span></button>
+    <div className={`music-app ${dark ? "theme-dark" : "theme-light"}${activeTrack ? " has-player" : ""}`} style={themeVars}>
+      <div className="aurora" aria-hidden="true" />
+
+      <aside className="sidebar glass">
+        <button className="brand" onClick={() => { go("Listen Now"); setQuery(""); }}>
+          <span className="brand-symbol"><AudioLines size={19} /></span>
+          <span>muse<span className="brand-period">.</span></span>
+        </button>
         <div className="sidebar-label">DISCOVER</div>
         <nav className="side-nav">
-          <button className={page === "Listen Now" ? "nav-link selected" : "nav-link"} onClick={() => setPage("Listen Now")}><Home size={18}/> Listen Now</button>
-          <button className={page === "Browse" ? "nav-link selected" : "nav-link"} onClick={() => setPage("Browse")}><Compass size={18}/> Browse</button>
-          <button className={page === "Search" ? "nav-link selected" : "nav-link"} onClick={() => setPage("Search")}><Search size={18}/> Search</button>
+          {navButton("Listen Now", "Listen Now", Home)}
+          {navButton("Browse", "Browse", Compass)}
+          {navButton("Search", "Search", Search)}
         </nav>
-        <div className="sidebar-label library-label">YOUR LIBRARY</div>
+        <div className="sidebar-label">YOUR LIBRARY</div>
         <nav className="side-nav">
-          <button className={page === "Library" ? "nav-link selected" : "nav-link"} onClick={() => setPage("Library")}><Library size={18}/> Songs</button>
-          <button className="nav-link" onClick={() => setPage("Library")}><Heart size={18}/> Favorites</button>
+          {navButton("Library", "Songs", Library)}
+          <button className="nav-link" onClick={() => go("Library")}><Heart size={18} /> Favorites</button>
         </nav>
         <div className="sidebar-bottom">
-          <button className="theme-toggle" onClick={() => setDark(!dark)}>{dark ? <Sun size={17}/> : <Moon size={17}/>} {dark ? "Light appearance" : "Dark appearance"}</button>
-          <span className="sidebar-version">MUSE · PREVIEW</span>
+          <button className="nav-link" onClick={() => setDark(!dark)}>
+            {dark ? <Sun size={17} /> : <Moon size={17} />} {dark ? "Light appearance" : "Dark appearance"}
+          </button>
         </div>
       </aside>
 
       <main className="main-area">
-        <header className="topbar">
-          <div className="topbar-caption">A PERSONAL SPACE FOR MUSIC</div>
+        <header className="topbar glass">
+          {detail
+            ? <button className="back-btn" onClick={() => setDetail(null)}><ChevronLeft size={18} /> Back</button>
+            : <span className="topbar-caption">A PERSONAL SPACE FOR MUSIC</span>}
           <div className="topbar-actions">
-            <button className="top-icon" onClick={() => setDark(!dark)} aria-label="Toggle appearance">{dark ? <Sun size={18}/> : <Moon size={18}/>}</button>
+            <button className="icon-btn" onClick={() => setDark(!dark)} aria-label="Toggle appearance">{dark ? <Sun size={17} /> : <Moon size={17} />}</button>
             <div className="profile-avatar">M</div>
           </div>
         </header>
-
         <div className="content-wrap">
-          {(page === "Listen Now" || page === "Browse") && (
-            <>
-              <section className="welcome-row">
-                <div><div className="overline">A MOMENT FOR YOU</div><h1>{page === "Browse" ? "Find your next favorite." : "Good evening."}</h1><p>{homeLoading && !homeTracks.length ? "Loading the catalog…" : "A little space for the music that feels like you."}</p></div>
-                <div className="welcome-orb"><span/><i/><b/></div>
-              </section>
-
-              {heroTrack && (
-                <section className="featured-section">
-                  <div className="featured-bg"><Artwork color={heroTrack.color} image={heroTrack.image}/></div>
-                  <div className="featured-copy">
-                    <span className="feature-kicker">START HERE</span>
-                    <h2>{heroTrack.title}</h2>
-                    <p>{heroTrack.artist}{heroTrack.album ? ` · ${heroTrack.album}` : ""}</p>
-                    <button className="feature-button" onClick={() => playTrack(heroTrack)}><Play size={15} fill="currentColor"/> Play</button>
-                  </div>
-                  <div className="feature-cover"><Artwork color={heroTrack.color} image={heroTrack.image}/></div>
-                </section>
-              )}
-
-              {mixes.length > 0 && (
-                <section className="section-block">
-                  <div className="section-title-row"><div><div className="overline">PICKED FOR YOU</div><h2>Made for you</h2></div><button className="text-link" onClick={() => setPage("Browse")}>See all <span>↗</span></button></div>
-                  <div className="mix-grid">{mixes.map(t => <button className="mix-card" key={t.id} onClick={() => playTrack(t)}><div className="mix-art"><Artwork color={t.color} image={t.image}/></div><strong>{t.title}</strong><small>{t.artist}</small></button>)}</div>
-                </section>
-              )}
-            </>
-          )}
-
-          {(page === "Search" || page === "Library") && (
-            <section className="page-heading">
-              <div className="overline">{page === "Search" ? "FIND YOUR SOUND" : "YOUR COLLECTION"}</div>
-              <h1>{page === "Search" ? (selectedArtist ? selectedArtist.name : selectedAlbum ? selectedAlbum.title : "Search.") : "Your library."}</h1>
-              <p>{page === "Search" ? (selectedArtist ? "Artist profile and discography." : selectedAlbum ? "Album details and artwork." : "Songs, artists, albums. Start anywhere.") : "The music you keep close."}</p>
-              {!selectedArtist && !selectedAlbum && <div className="search-field"><Search size={19}/><input value={query} onChange={e => setQuery(e.target.value)} onFocus={() => setPage("Search")} placeholder="What do you want to hear?" autoFocus={page === "Search"}/>{query && <button onClick={() => setQuery("")}><X size={16}/></button>}</div>}
-            </section>
-          )}
-
-          {page === "Listen Now" && recent.length > 0 && <section className="section-block recent-block"><div className="section-title-row"><div><div className="overline">CURATED STARTING POINTS</div><h2>Start listening</h2></div><button className="text-link" onClick={() => setPage("Library")}>View library <span>↗</span></button></div><TrackList items={recent} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/></section>}
-
-          {page === "Search" && !selectedArtist && !selectedAlbum && <div className="catalog-tabs">{[["track","Songs"],["artist","Artists"],["album","Albums"]].map(([type,label]) => <button key={type} className={searchType === type ? "catalog-tab active" : "catalog-tab"} onClick={() => setSearchType(type)}>{label}</button>)}</div>}
-          {page === "Search" && selectedArtist && <section className="section-block profile-section"><button className="back-link" onClick={() => setSelectedArtist(null)}>← Back to search</button>{!artistDetails ? <div className="no-results">Loading artist…</div> : <><div className="artist-hero"><div className="artist-avatar">{artistDetails.image ? <img src={artistDetails.image} alt="" loading="lazy"/> : artistDetails.name?.slice(0,1)}</div><div><div className="overline">ARTIST</div><h2>{artistDetails.name}</h2><p>{[artistDetails.type,artistDetails.country,artistDetails.begin].filter(Boolean).join(" · ")}</p>{artistDetails.disambiguation && <small>{artistDetails.disambiguation}</small>}</div></div><div className="section-title-row"><h2>Albums</h2><span className="subtle-count">{artistAlbums.length} RELEASES</span></div><div className="album-grid">{artistAlbums.map(album => <button className="catalog-card" key={album.id} onClick={() => openAlbum(album)}><Artwork color={album.color} image={album.image}/><strong>{album.title}</strong><small>{album.date || "Release date unknown"}</small></button>)}</div>{artistDetails.wikipedia && <a className="wiki-link" href={artistDetails.wikipedia} target="_blank" rel="noreferrer">Read more about this artist ↗</a>}</>}</section>}
-          {page === "Search" && selectedAlbum && <section className="section-block profile-section"><button className="back-link" onClick={() => setSelectedAlbum(null)}>← Back to search</button>{!albumDetails ? <div className="no-results">Loading album…</div> : <div className="album-detail"><Artwork color="cover-violet" image={albumDetails.image}/><div><div className="overline">ALBUM</div><h2>{albumDetails.title}</h2><p>{albumDetails.artist}</p><small>{albumDetails.date || "Release date unknown"} · {albumDetails.type}</small></div></div>}</section>}
-          {page === "Search" && !selectedArtist && !selectedAlbum && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">THE CATALOG</div><h2>{searchType === "track" ? "Songs" : searchType === "artist" ? "Artists" : "Albums"}</h2></div><span className="subtle-count">{query.trim().length >= 2 ? (searchLoading ? "SEARCHING…" : catalogResults.length + " RESULTS") : "SEARCH TO EXPLORE"}</span></div>{searchLoading ? <div className="no-results">Searching the international music catalog…</div> : searchError ? <div className="no-results">{searchError}</div> : query.trim().length < 2 ? <div className="no-results">Type at least 2 characters to search worldwide music metadata.</div> : searchType === "track" ? visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">No songs found.</div> : searchType === "artist" ? <div className="artist-grid">{catalogResults.map(artist => <button className="artist-card" key={artist.id} onClick={() => openArtist(artist)}><span className="artist-avatar">{artist.name?.slice(0,1)}</span><strong>{artist.name}</strong><small>{[artist.type,artist.country,artist.disambiguation].filter(Boolean).join(" · ") || "Artist"}</small></button>)}</div> : <div className="album-grid">{catalogResults.map(album => <button className="catalog-card" key={album.id} onClick={() => openAlbum(album)}><Artwork color="cover-night" image={album.image}/><strong>{album.title}</strong><small>{[album.artist,album.firstReleaseDate].filter(Boolean).join(" · ")}</small></button>)}</div>}</section>}
-          {page !== "Search" && (page === "Library" || page === "Browse") && <section className="section-block results-block"><div className="section-title-row"><div><div className="overline">{page === "Library" ? "SAVED FOR LATER" : "EXPLORE"}</div><h2>{page === "Library" ? "Favorite songs" : "Explore music"}</h2></div><span className="subtle-count">{visibleTracks.length} SONGS</span></div>{visibleTracks.length ? <TrackList items={visibleTracks} activeTrack={activeTrack} favorites={favorites} onPlay={playTrack} onFavorite={toggleFavorite}/> : <div className="no-results">{page === "Library" ? "Heart කරපු songs මෙතන පෙනේවි." : homeLoading ? "Loading the catalog…" : "No songs found."}</div>}</section>}
-          <footer className="page-footer"><span>Made for listening.</span><span>MUSICBRAINZ METADATA · AUDIO PROVIDER PENDING</span></footer>
+          {body}
+          <footer className="page-footer">
+            <span>Made for listening.</span>
+            <span>METADATA: MUSICBRAINZ · AUDIO PROVIDER PENDING</span>
+          </footer>
         </div>
       </main>
 
-      <div className="mobile-nav">
-        <button className={page === "Listen Now" ? "mobile-active" : ""} onClick={() => setPage("Listen Now")}><Home size={19}/><span>Listen</span></button>
-        <button className={page === "Browse" ? "mobile-active" : ""} onClick={() => setPage("Browse")}><Compass size={19}/><span>Browse</span></button>
-        <button className={page === "Search" ? "mobile-active" : ""} onClick={() => setPage("Search")}><Search size={19}/><span>Search</span></button>
-        <button className={page === "Library" ? "mobile-active" : ""} onClick={() => setPage("Library")}><Library size={19}/><span>Library</span></button>
-      </div>
+      <nav className="mobile-nav glass">
+        {[["Listen Now", "Listen", Home], ["Browse", "Browse", Compass], ["Search", "Search", Search], ["Library", "Library", Library]].map(([name, label, Icon]) => (
+          <button key={name} className={!detail && page === name ? "is-active" : ""} onClick={() => go(name)}><Icon size={19} /><span>{label}</span></button>
+        ))}
+      </nav>
 
-      <div className="mini-player">
-        <button className="mini-track" onClick={() => activeTrack && setFullPlayer(true)}>
-          {activeTrack
-            ? <><Artwork color={activeTrack.color} image={activeTrack.image}/><span className="mini-meta"><strong>{activeTrack.title}</strong><small>{activeTrack.artist}</small></span></>
-            : <span className="mini-meta"><strong>Nothing playing</strong><small>Song එකක් තෝරන්න</small></span>}
-        </button>
-        <div className="mini-controls"><button aria-label="Previous" onClick={() => nextTrack(-1)}><SkipBack size={17} fill="currentColor"/></button><button className="mini-play" aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</button><button aria-label="Next" onClick={() => nextTrack(1)}><SkipForward size={17} fill="currentColor"/></button></div>
-        <div className="mini-progress"><span/><i/></div>
-        <div className="mini-right"><button aria-label="Queue" onClick={() => setQueueOpen(!queueOpen)}><ListMusic size={18}/></button><button aria-label="Volume"><Volume2 size={18}/></button><button aria-label="Open player" onClick={() => activeTrack && setFullPlayer(true)}><ChevronDown size={18}/></button></div>
-      </div>
+      <footer className={`dock glass${activeTrack ? "" : " is-idle"}`}>
+        <div className="dock-track">
+          {activeTrack ? (
+            <>
+              <button className="dock-art" onClick={() => setFullPlayer(true)} aria-label="Open now playing"><Artwork color={activeTrack.color} image={activeTrack.image} /></button>
+              <div className="dock-meta">
+                <button className="dock-title" onClick={() => setFullPlayer(true)}>{activeTrack.title}</button>
+                <button className="link small" disabled={!activeTrack.artistId} onClick={() => trackArtist(activeTrack)}>{activeTrack.artist}</button>
+              </div>
+              <button className={favorites[activeTrack.id] ? "icon-btn is-fav" : "icon-btn"} onClick={() => toggleFavorite(activeTrack)} aria-label="Favorite">
+                <Heart size={16} fill={favorites[activeTrack.id] ? "currentColor" : "none"} />
+              </button>
+            </>
+          ) : <span className="dock-empty">Pick a song to start</span>}
+        </div>
+        <div className="dock-center">
+          <div className="dock-controls">
+            <button className="icon-btn" aria-label="Previous" onClick={() => stepTrack(-1)} disabled={!activeTrack}><SkipBack size={17} fill="currentColor" /></button>
+            <button className="play-btn" aria-label={playing ? "Pause" : "Play"} onClick={() => activeTrack && setPlaying(!playing)} disabled={!activeTrack}>
+              {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}
+            </button>
+            <button className="icon-btn" aria-label="Next" onClick={() => stepTrack(1)} disabled={!activeTrack}><SkipForward size={17} fill="currentColor" /></button>
+          </div>
+          <div className="dock-progress"><span /></div>
+        </div>
+        <div className="dock-right">
+          <button className="icon-btn" aria-label="Queue" onClick={() => setQueueOpen(!queueOpen)}><ListMusic size={17} /></button>
+          <button className="icon-btn" aria-label="Volume"><Volume2 size={17} /></button>
+          <button className="icon-btn" aria-label="Open player" onClick={() => activeTrack && setFullPlayer(true)} disabled={!activeTrack}><ChevronDown size={17} /></button>
+        </div>
+      </footer>
 
-      {queueOpen && <div className="queue-popover"><div className="queue-head"><strong>Up next</strong><button onClick={() => setQueueOpen(false)}><X size={16}/></button></div>{homeTracks.slice(0, 4).map(t => <button className="queue-item" key={t.id} onClick={() => {playTrack(t);setQueueOpen(false);}}><Artwork color={t.color} image={t.image}/><span><strong>{t.title}</strong><small>{t.artist}</small></span><Play size={14}/></button>)}</div>}
+      {queueOpen && (
+        <div className="queue-popover glass">
+          <div className="queue-head"><strong>Up next</strong><button className="icon-btn" onClick={() => setQueueOpen(false)} aria-label="Close queue"><X size={15} /></button></div>
+          {(queueList.length ? queueList : homeTracks).slice(0, 6).map(t => (
+            <button className="queue-item" key={t.id} onClick={() => { playTrack(t, queueList.length ? queueList : homeTracks); setQueueOpen(false); }}>
+              <Artwork color={t.color} image={t.image} />
+              <span><strong>{t.title}</strong><small>{t.artist}</small></span>
+            </button>
+          ))}
+        </div>
+      )}
 
-      {fullPlayer && activeTrack && <div className="full-player-backdrop"><div className="full-player"><button className="close-full" onClick={() => setFullPlayer(false)}><ChevronDown size={22}/></button><div className="full-player-label">NOW PLAYING</div><Artwork color={activeTrack.color} image={activeTrack.image} className="full-art"/><div className="full-track-info"><div><h2>{activeTrack.title}</h2><p>{activeTrack.artist}</p></div><button onClick={() => toggleFavorite(activeTrack)} aria-label="Favorite"><Heart size={22} fill={isFav(activeTrack) ? "currentColor" : "none"}/></button></div><div className="full-progress"><span/><div><small>0:00</small><small>{activeTrack.duration}</small></div></div><div className="full-controls"><button><Shuffle size={19}/></button><button onClick={() => nextTrack(-1)}><SkipBack size={25} fill="currentColor"/></button><button className="full-play" onClick={() => setPlaying(!playing)}>{playing ? <Pause size={25} fill="currentColor"/> : <Play size={25} fill="currentColor"/>}</button><button onClick={() => nextTrack(1)}><SkipForward size={25} fill="currentColor"/></button><button><Repeat size={19}/></button></div><div className="full-volume"><Volume2 size={17}/><div><span/></div><MoreHorizontal size={18}/></div><div className="demo-note">Audio provider connect වෙනකම් play වෙන්නේ නැහැ</div></div></div>}
+      {fullPlayer && activeTrack && (
+        <div className="full-player">
+          <div className="full-bg"><Artwork color={activeTrack.color} image={activeTrack.image} /></div>
+          <div className="full-inner">
+            <button className="back-btn" onClick={() => setFullPlayer(false)}><ChevronDown size={20} /> Close</button>
+            <div className="full-art"><Artwork color={activeTrack.color} image={activeTrack.image} /></div>
+            <div className="full-info">
+              <div>
+                <h2>{activeTrack.title}</h2>
+                <p><button className="link" disabled={!activeTrack.artistId} onClick={() => { setFullPlayer(false); trackArtist(activeTrack); }}>{activeTrack.artist}</button></p>
+                <p className="dim"><button className="link" disabled={!activeTrack.releaseGroupId} onClick={() => { setFullPlayer(false); trackAlbum(activeTrack); }}>{activeTrack.album}</button></p>
+              </div>
+              <button className={favorites[activeTrack.id] ? "icon-btn big is-fav" : "icon-btn big"} onClick={() => toggleFavorite(activeTrack)} aria-label="Favorite">
+                <Heart size={22} fill={favorites[activeTrack.id] ? "currentColor" : "none"} />
+              </button>
+            </div>
+            <div className="dock-progress wide"><span /></div>
+            <div className="full-controls">
+              <button className="icon-btn"><Shuffle size={18} /></button>
+              <button className="icon-btn big" onClick={() => stepTrack(-1)}><SkipBack size={24} fill="currentColor" /></button>
+              <button className="play-btn xl" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
+                {playing ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
+              </button>
+              <button className="icon-btn big" onClick={() => stepTrack(1)}><SkipForward size={24} fill="currentColor" /></button>
+              <button className="icon-btn"><Repeat size={18} /></button>
+            </div>
+            <p className="full-note">Audio provider connect වෙනකම් playback වෙන්නේ නැහැ.</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function TrackList({ items, activeTrack, favorites, onPlay, onFavorite }) {
+function ArtistSkeleton() {
   return (
-    <div className="track-list">
-      {items.map((track, index) => {
-        const liked = !!favorites[track.id];
-        const isActive = activeTrack?.id === track.id;
-        return (
-          <div className={isActive ? "track-row is-active" : "track-row"} key={track.id}>
-            <span className="track-index">{String(index + 1).padStart(2, "0")}</span>
-            <button className="track-art-button" onClick={() => onPlay(track)} aria-label={`Play ${track.title}`}><Artwork color={track.color} image={track.image}/><span className="art-play"><Play size={14} fill="currentColor"/></span></button>
-            <button className="track-text" onClick={() => onPlay(track)}><strong>{track.title}</strong><small>{track.artist}</small></button>
-            <span className="track-album">{track.album}</span>
-            <button className={liked ? "favorite-button is-favorite" : "favorite-button"} onClick={() => onFavorite(track)} aria-label="Toggle favorite"><Heart size={17} fill={liked ? "currentColor" : "none"}/></button>
-            <span className="track-time"><Clock3 size={13}/>{track.duration}</span>
-            <button className="more-button" aria-label="More options"><MoreHorizontal size={18}/></button>
-          </div>
-        );
-      })}
-    </div>
+    <>
+      <div className="hero glass hero-detail skeleton-hero" />
+      <Skeleton rows={5} />
+    </>
   );
 }
