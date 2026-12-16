@@ -152,3 +152,26 @@ button{cursor:pointer}
 @media(max-width:390px){.mini-player{padding:0 10px}.mini-meta strong{max-width:130px}.welcome-row h1,.page-heading h1{font-size:29px}.featured-section{padding:24px 20px}.featured-copy h2{font-size:32px}}
 
 .artwork img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}
+
+
+.catalog-tabs{display:flex;gap:8px;margin-top:20px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.catalog-tab{border:0;border-radius:20px;padding:9px 16px;background:var(--panel-soft);color:var(--muted);font-size:11px;font-weight:700}
+.catalog-tab.active{background:var(--accent-soft);color:var(--accent)}
+.artist-grid,.album-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:16px}
+.artist-card,.catalog-card{min-width:0;border:1px solid var(--line);border-radius:13px;background:var(--panel);color:var(--text);padding:13px;text-align:left;display:flex;flex-direction:column;gap:8px;transition:transform .2s,border-color .2s}
+.artist-card:hover,.catalog-card:hover{transform:translateY(-3px);border-color:var(--accent)}
+.artist-card strong,.catalog-card strong{font:700 11px Manrope,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.artist-card small,.catalog-card small{font-size:9px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.artist-avatar{width:74px;height:74px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 25%,#e2d8ff,#8d79dd 55%,#37304d);color:#fff;font:800 27px Manrope;box-shadow:0 8px 20px #7765a522}
+.catalog-card .artwork{width:100%;aspect-ratio:1/1;border-radius:9px}
+.profile-section{margin-top:26px}
+.back-link{border:0;background:none;color:var(--accent);font-size:11px;padding:0 0 20px}
+.artist-hero{display:flex;align-items:center;gap:20px;padding:15px 0 35px}
+.artist-hero .artist-avatar{width:112px;height:112px;flex:0 0 112px;font-size:42px}
+.artist-hero h2,.album-detail h2{font:800 28px Manrope,sans-serif;letter-spacing:-.05em;margin:7px 0}
+.artist-hero p,.album-detail p{font-size:11px;color:var(--muted);margin:0 0 7px}
+.artist-hero small,.album-detail small{font-size:10px;color:var(--muted)}
+.album-detail{display:flex;align-items:center;gap:24px;padding:12px 0 30px}
+.album-detail>.artwork{width:190px;height:190px;flex:0 0 190px;box-shadow:0 12px 30px #0002}
+.wiki-link{display:inline-block;margin-top:20px;color:var(--accent);font-size:10px;text-decoration:none}
+@media(max-width:760px){.artist-grid,.album-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.artist-card,.catalog-card{padding:10px}.artist-hero{gap:14px}.artist-hero .artist-avatar{width:82px;height:82px;flex-basis:82px}.artist-hero h2,.album-detail h2{font-size:21px}.album-detail{align-items:flex-start;gap:15px}.album-detail>.artwork{width:125px;height:125px;flex-basis:125px}}
