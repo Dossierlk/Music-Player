@@ -10,6 +10,14 @@ export async function onRequestGet({ request }) {
     if (!response.ok) return json({ error: "Artist details unavailable." }, 502);
     const a = await response.json();
     const wiki = (a.relations || []).find(r => r.type === "wikipedia");
-    return json({ id: a.id, name: a.name, disambiguation: a.disambiguation || "", country: a.country || "", type: a.type || "", begin: a["life-span"]?.begin || "", wikipedia: wiki?.url?.resource || null });
+    let image = null;
+    if (wiki?.url?.resource) {
+      try {
+        const title = decodeURIComponent(wiki.url.resource.split("/").pop());
+        const summary = await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(title), { headers: { accept: "application/json" }, cf: { cacheTtl: 86400, cacheEverything: true } });
+        if (summary.ok) image = (await summary.json()).thumbnail?.source || null;
+      } catch {}
+    }
+    return json({ id: a.id, name: a.name, disambiguation: a.disambiguation || "", country: a.country || "", type: a.type || "", begin: a["life-span"]?.begin || "", wikipedia: wiki?.url?.resource || null, image });
   } catch { return json({ error: "Unable to load artist details." }, 502); }
 }
