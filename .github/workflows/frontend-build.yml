@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "frontend/**"
+      - "functions/**"
       - ".github/workflows/frontend-build.yml"
   pull_request:
     paths:
@@ -23,3 +24,6 @@ jobs:
           node-version: 20
       - run: npm install
       - run: npm run build
+      - name: Check Cloudflare Pages Functions syntax
+        run: |
+          find functions frontend/functions -type f -name "*.js" -print0 | xargs -0 -n1 node --check
